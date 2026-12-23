@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Blackout Protocol</title>
-<meta name="claude:search" content="A light first-person military shooter for the browser. The player clears five waves of soldiers in a rainy compound at dusk with a carbine, a pistol and grenades, and can shoot out lamps to hide in the dark. Realistic 3D props, wet ground and synthesised gun sounds. Desktop with mouse and keyboard, in the style of modern military shooters.">
+<title>Exit Wound</title>
+<meta name="claude:search" content="An adults-only first-person military shooter with extreme blood and gore and a slow motion bullet camera. The player clears five waves of soldiers in a rainy compound at dusk with a carbine, a sniper rifle, a pistol and grenades, and can shoot out lamps to hide in the dark. Realistic 3D props, wet ground and synthesised gun sounds. Desktop with mouse and keyboard, in the style of modern military shooters.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&display=swap">
@@ -18,6 +18,11 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #blood{background:radial-gradient(ellipse at center,transparent 38%,rgba(130,10,4,.85));opacity:0}
 #cross{position:fixed;left:50%;top:50%}
 #cross i{position:absolute;background:#f4f6f0;box-shadow:0 0 2px #000}
+#cross b{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:#ff3a26;box-shadow:0 0 3px #000}
+#scope{background:radial-gradient(circle at center,transparent 0 39vmin,rgba(0,0,0,.75) 41vmin,#000 42vmin);display:grid;place-items:center}
+#scope svg{width:84vmin;height:84vmin}
+.bar{height:11vh;inset:auto 0 0;background:#000;transform:translateY(100%);transition:transform .25s;color:var(--soft);display:grid;place-items:center end;padding:0 28px;font-size:15px}#b1{inset:0 0 auto;transform:translateY(-100%)}
+.cine #b1,.cine #b2{transform:none}.cine #hud,.cine #msg{visibility:hidden}
 #hit{position:fixed;left:50%;top:50%;width:26px;height:26px;margin:-13px;opacity:0}
 #hit path{stroke:#fff;stroke-width:2.4}
 #hit.kill path{stroke:var(--red)}
@@ -57,7 +62,7 @@ small a{color:inherit}
 <canvas id="cv"></canvas>
 <div class="fx" id="vig"></div><div class="fx" id="blood"></div>
 <div id="hud" class="fx" hidden>
-  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="cross"><b></b><i></i><i></i><i></i><i></i></div>
   <svg id="hit" viewBox="0 0 26 26"><path d="M3 3l6 6M23 3l-6 6M3 23l6-6M23 23l-6-6"/></svg>
   <div id="dir"></div>
   <div id="wave"><b id="wn"></b><span id="wl"></span></div>
@@ -65,18 +70,21 @@ small a{color:inherit}
   <div id="ammo"><b id="mag"></b> <span id="res"></span><br><span id="gun"></span></div>
   <div id="feed"></div>
 </div>
+<div id="scope" class="fx" hidden><svg viewBox="-100 -100 200 200"><g stroke="#050505" fill="none"><path stroke-width="1.6" d="M-100 0H-34M34 0H100M0 34V100M0 -100V-34"/><path stroke-width=".35" d="M-34 0H34M0 -34V34"/><path stroke-width=".5" d="M-20 -1.6V1.6M-10 -1.6V1.6M10 -1.6V1.6M20 -1.6V1.6M-1.6 10H1.6M-1.6 20H1.6M-1.6 -10H1.6M-1.6 -20H1.6"/></g><circle r=".95" fill="#ff2a18"/></svg></div>
+<div class="fx bar" id="b1"></div><div class="fx bar" id="b2"><span>Click to skip</span></div>
 <div id="msg" class="fx" style="inset:23% 16px auto"></div>
 <div id="menu"><div>
-  <h1>Blackout Protocol</h1>
-  <p id="info">Five waves are coming into the compound. Hold it. Shoot out the lamps and they lose you in the dark.</p>
+  <h1>Exit Wound</h1>
+  <p id="info">Five waves are coming into the compound. One round to the head or chest kills. Anywhere else, they bleed, limp and keep shooting.</p>
   <div class="row"><button id="go" disabled>Loading</button><button id="again" hidden>Restart</button></div>
-  <dl><dt>W A S D</dt><dd>Move, Shift to sprint</dd><dt>Mouse</dt><dd>Left fires, right aims</dd><dt>R, 1, 2</dt><dd>Reload, rifle, pistol</dd><dt>C, Space</dt><dd>Crouch or slide, jump</dd><dt>G, Esc</dt><dd>Grenade, pause</dd></dl>
+  <dl><dt>W A S D</dt><dd>Move, Shift to sprint</dd><dt>Mouse</dt><dd>Left fires, right aims</dd><dt>1, 2, 3, R</dt><dd>Carbine, pistol, sniper, reload</dd><dt>V</dt><dd>Switch the carbine between red dot and 4x scope</dd><dt>C, Space</dt><dd>Crouch or slide, jump</dd><dt>G, Esc</dt><dd>Grenade, pause</dd></dl>
   <div class="row">
     <select id="q" aria-label="Graphics quality"><option value="low">Low graphics</option><option value="med" selected>Medium graphics</option><option value="high">High graphics</option></select>
+    <select id="kc" aria-label="Kill camera"><option value="all">Kill camera: every kill</option><option value="head">Kill camera: headshots</option><option value="off">Kill camera: off</option></select>
     <button id="snd" aria-pressed="true">Sound on</button>
   </div>
   <div class="row"><label for="sens">Mouse speed <input id="sens" type="range" min="3" max="25" value="10"></label></div>
-  <small>Contains gunfire and flashing light. Props: Poly Haven, CC0. Soldier: Mixamo, from the three.js examples.</small>
+  <small><b>Adults only, 18+.</b> Extreme blood, gore and dismemberment, gunfire and flashing light. Props: Poly Haven, CC0. Soldier: Mixamo, from the three.js examples.</small>
 </div></div>
 <script type="module" src="js/main.js"></script>
 </body>

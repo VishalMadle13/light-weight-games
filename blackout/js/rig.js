@@ -44,6 +44,10 @@ export function cutPistol(src) {
   const a = new THREE.Mesh(gun, mesh.material), b = new THREE.Mesh(mag, mesh.material); b.name = 'mag'; b.position.set(0, -.005, .012); b.visible = false; G.add(a, b); return G;
 }
 
+// the bolt action asset, centred on its grip, without the loose cartridge lying under it
+export function cutBolt(src) {
+  const G = new THREE.Group(), v = V(); src.updateMatrixWorld(true); src.traverse(o => { if (!o.isMesh) return; const g = o.geometry.toNonIndexed(), p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, nm = new THREE.Matrix3().getNormalMatrix(o.matrixWorld), P = [], N = [], U = [], q = [V(), V(), V()]; for (let i = 0; i < p.count; i += 3) { q.forEach((a, k) => a.fromBufferAttribute(p, i + k).applyMatrix4(o.matrixWorld)); const x = (q[0].x + q[1].x + q[2].x) / 3, y = (q[0].y + q[1].y + q[2].y) / 3; if (x > -.25 && x < -.14 && y < -.0455) continue; q.forEach((a, k) => { P.push(a.x + .3, a.y - .02, a.z); v.fromBufferAttribute(n, i + k).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); U.push(u.getX(i + k), u.getY(i + k)); }); } const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); e.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); e.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); e.rotateY(Math.PI / 2); G.add(new THREE.Mesh(e, o.material)); }); return G;
+}
 /* ---------- soldier rig ---------- */
 export function darken(mat, tint, sat = .25) { // turns the tan armour into worn dark kit
   const m = mat.clone(); m.color.set(tint); m.roughness = .72; m.metalness = .12; m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP\nvec4 tc=texture2D(map,vMapUv);float tl=dot(tc.rgb,vec3(.3,.59,.11));tc.rgb=mix(vec3(tl),tc.rgb,${sat.toFixed(2)});diffuseColor*=tc;\n#endif`); }; m.customProgramCacheKey = () => 'dk' + sat; return m;
@@ -53,6 +57,8 @@ export class Rig {
     this.root = SU.clone(gltf.scene); this.b = {}; this.root.updateMatrixWorld(true); this.rest = {}; this.fing = [];
     this.root.traverse(o => { if (o.isBone || o.name.startsWith(B)) { this.b[o.name.slice(B.length).replace(':', '')] = o; } });
     for (const s of ['Right', 'Left']) { this.rest[s] = this.b[s + 'Hand'].getWorldQuaternion(Q()); for (const f of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) for (let i = 1; i < 4; i++) { const o = this.b[s + 'Hand' + f + i]; if (!o) continue; const w = o.getWorldQuaternion(Q()).invert(), th = f === 'Thumb'; const ax = (th ? V(0, s === 'Right' ? -1 : 1, 0) : V(0, 0, s === 'Right' ? -1 : 1)).applyQuaternion(w); this.fing.push({ o, q: o.quaternion.clone(), ax, side: s, f, i }); } }
+    // rest pose and which way each joint folds, measured from the skeleton itself
+    this.base = {}; this.fold = {}; for (const n of ['LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg']) { this.base[n] = this.b[n].quaternion.clone(); this.fold[n] = -Math.sign(V(1, 0, 0).applyQuaternion(this.b[n].getWorldQuaternion(Q())).x) || 1; }
     if (armsOnly) this.root.traverse(o => { if (o.isSkinnedMesh) this.cut(o); });
   }
   cut(m) { // keep only arm triangles for the first person view
@@ -60,6 +66,7 @@ export class Rig {
     const keep = new Set(m.skeleton.bones.map((b, i) => /(ForeArm|Hand)/.test(b.name) ? i : -1)), g = m.geometry.clone(), si = g.attributes.skinIndex, sw = g.attributes.skinWeight, ok = i => { let w = 0; for (let k = 0; k < 4; k++) if (keep.has(si.getComponent(i, k))) w += sw.getComponent(i, k); return w > .6; }, id = g.index.array, out = [], gp = g.attributes.position; let mx = 0; for (let i = 0; i < gp.count; i++) mx = Math.max(mx, Math.abs(gp.getX(i))); const near = i => Math.abs(gp.getX(i)) > mx * .455; // drop the bulky elbow guard
     for (let i = 0; i < id.length; i += 3) if ([0, 1, 2].every(k => ok(id[i + k]) && near(id[i + k]))) out.push(id[i], id[i + 1], id[i + 2]); g.setIndex(out); m.geometry = g; m.frustumCulled = false;
   }
+  bend(n, a, k = 1) { const f = this.fold[n] * (n.endsWith('UpLeg') ? -1 : 1); this.b[n].quaternion.slerp(_q.copy(this.base[n]).multiply(_q2.setFromAxisAngle(_x, a * f)), k); } // a > 0: thigh forward, shin back
   curl(side, amt, trigger = amt) { for (const f of this.fing) if (f.side === side) { const a = f.f === 'Thumb' ? .32 * amt : f.f === 'Index' ? trigger * (f.i === 1 ? .8 : 1) : amt; f.o.quaternion.copy(f.q).multiply(_q.setFromAxisAngle(f.ax, a)); } }
   // two bone IK: put a hand at a world position with fingers along F and palm facing P
   reach(side, pos, F, P, pole, bodyQ) {
@@ -71,6 +78,6 @@ export class Rig {
     const want = R.multiply(this.rest[side]); W.quaternion.copy(E.getWorldQuaternion(_q).invert().multiply(want)); W.updateWorldMatrix(false, true);
   }
 }
-const _q = Q(), _a = V(), _e = V(), _w = V(), _t = V(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), wp = (o, v) => v.setFromMatrixPosition(o.matrixWorld);
+const _q = Q(), _q2 = Q(), _x = V(1, 0, 0), _a = V(), _e = V(), _w = V(), _t = V(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), wp = (o, v) => v.setFromMatrixPosition(o.matrixWorld);
 const basis = (f, p) => { const x = f.clone().normalize(), y = p.clone().addScaledVector(x, -p.dot(x)).normalize(); return new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)); };
 function turn(bone, from, to) { const r = Q().setFromUnitVectors(from.normalize(), to.normalize()), w = bone.getWorldQuaternion(Q()), pw = bone.parent.getWorldQuaternion(Q()).invert(); bone.quaternion.copy(pw.multiply(r.multiply(w))); }
