@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loud</title>
+<meta name="claude:search" content="A short first-person horror game in total darkness where sound is the only light. The player talks or shouts into a microphone, or holds a key, to send waves of light through a building while a blind monster listens. Find three tapes, throw bottles as a distraction, then shout to open the exit. An echolocation stealth game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#f3ede2;--soft:#a49d92;--hot:#ffb35c;--red:#ff4a36}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#000;color:var(--ink);font:500 18px/1.45 Barlow,Arial,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.o{position:fixed;pointer-events:none}
+#vig{inset:0;background:radial-gradient(ellipse,transparent 45%,rgba(0,0,0,.75))}
+#say{left:16px;right:16px;bottom:19%;text-align:center;font-size:22px;text-shadow:0 0 8px #000;opacity:0;transition:opacity .4s}
+#meter{left:50%;bottom:26px;width:240px;margin-left:-120px;height:8px;background:#26221d}
+#meter i{display:block;height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:var(--hot)}
+#stat{left:24px;bottom:20px}
+#menu{position:fixed;inset:0;display:flex;padding:24px max(7vw,18px);overflow:auto}
+#menu>div{margin:auto 0;width:min(520px,100%)}
+h1{font:400 clamp(92px,19vw,210px)/.86 Anton,Impact,sans-serif;margin:0 0 18px;transform-origin:left bottom;color:var(--ink)}
+h1.s{font-size:clamp(46px,8vw,86px);line-height:1}
+p{margin:0 0 14px}
+small{display:block;color:var(--soft);font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 16px}
+button{font:inherit;font-weight:700;min-height:46px;padding:0 20px;border:0;border-radius:3px;background:#2c2721;color:var(--ink);cursor:pointer}
+button:hover{background:#403930}
+button.m{background:var(--hot);color:#1c0f02}button.m:hover{background:#ffc684}
+label{display:flex;align-items:center;gap:10px;color:var(--soft)}
+input{accent-color:var(--hot)}input[type=checkbox]{width:20px;height:20px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas><div id="vig" class="o"></div>
+<div id="hud" hidden><div id="stat" class="o"></div><div id="meter" class="o"><i></i></div></div>
+<div id="say" class="o" aria-live="polite"></div>
+<div id="menu"><div>
+  <h1 id="ttl">LOUD</h1>
+  <p id="info">There is no light in here, only sound. Your voice shows you the room. It also tells something where you are.</p>
+  <div class="row"><button id="mic" class="m">Play with your voice</button><button id="key">Play with keyboard</button></div>
+  <div id="help">
+    <p>Find three humming tapes, then get out. It is blind. If it comes close, stand still and say nothing.</p>
+    <small>W A S D to walk, Shift to creep silently, mouse to look, click to throw a bottle. Hold Space to make noise without a microphone. Esc pauses.</small>
+  </div>
+  <div class="row" style="margin-top:16px"><label for="sens">Microphone sensitivity <input id="sens" type="range" min="0" max="20" value="10"></label><label for="soft"><input id="soft" type="checkbox"> Softer flashes</label></div>
+  <small>Headphones recommended. Contains sudden scares, loud sounds and flashing light. Your microphone is only measured for loudness on this device. Nothing is recorded or sent.</small>
+</div></div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js';
+const $ = id => document.getElementById(id), { clamp, damp, lerp } = THREE.MathUtils, R = (a, b) => a + Math.random() * (b - a), V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+/* ---------- building: every character is 2 metres ---------- */
+const MAP = `###################
+#S..#.....#...D..1#
+#...#.P.P.#.D.....#
+#.W...........D...#
+#...#.P.P.#.......#
+##.####.#####.#####
+#.........W.......#
+#.###.###.#.#####.#
+#.#D..D.#.#.#..D#.#
+#.#.....#.#.....#.#
+#.#D...D..#.#.2.#.#
+#.#######.#.#####.#
+#.....W...........#
+####.####.###.#####
+#.....#.....#.....#
+#3.D..#..M..#..W..X
+###################`.split('\n');
+const C = 2, Q = 4, NX = MAP[0].length * Q, NZ = MAP.length * Q, S = C / Q, TALL = 2.8;
+const wall = new Uint8Array(NX * NZ), solid = new Uint8Array(NX * NZ), id = (x, z) => Math.floor(z / S) * NX + Math.floor(x / S), inside = (x, z) => x >= 0 && z >= 0 && x < NX * S && z < NZ * S;
+const spots = { drips: [], tapes: [] }, props = [];
+const fill = (g, x0, z0, x1, z1, v = 1) => { for (let j = Math.round(z0 / S); j < Math.round(z1 / S); j++) for (let i = Math.round(x0 / S); i < Math.round(x1 / S); i++) g[j * NX + i] = v; };
+MAP.forEach((row, r) => [...row].forEach((ch, c) => {
+  const x = c * C, z = r * C, mx = x + 1, mz = z + 1; if (ch === '#' || ch === 'X') { fill(wall, x, z, x + C, z + C); fill(solid, x, z, x + C, z + C); }
+  if (ch === 'P') { fill(wall, x + .5, z + .5, x + 1.5, z + 1.5); fill(solid, x + .5, z + .5, x + 1.5, z + 1.5); props.push(['pillar', mx, mz]); } if (ch === 'D') { fill(solid, x, z + .5, x + 2, z + 1.5); props.push(['desk', mx, mz]); }
+  if (ch === 'S') spots.start = [mx, mz]; if (ch === 'M') spots.monster = [mx, mz]; if (ch === 'X') spots.exit = [mx, mz, x, z]; if (ch === 'W') spots.drips.push([mx, mz]); if ('123'.includes(ch)) spots.tapes.push([mx, mz]);
+}));
+
+/* ---------- distance fields: sound bends round corners but not through walls ---------- */
+function los(g, x0, z0, x1, z1) { const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / .24); for (let i = 1; i < n; i++) { const k = i / n; if (g[id(lerp(x0, x1, k), lerp(z0, z1, k))]) return false; } return true; }
+const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+function field(g, x, z, max, bend = true) {
+  const D = new Float32Array(NX * NZ).fill(999), P = new Int32Array(NX * NZ).fill(-1), done = new Uint8Array(NX * NZ), heap = []; if (!inside(x, z)) return D;
+  const up = (d, n) => { let i = heap.push([d, n]) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } }, pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let i = 0; for (;;) { let a = 2 * i + 1; if (a >= heap.length) break; if (a + 1 < heap.length && heap[a + 1][0] < heap[a][0]) a++; if (heap[a][0] >= heap[i][0]) break; [heap[a], heap[i]] = [heap[i], heap[a]]; i = a; } } return t; };
+  const px = n => n === s ? x : (n % NX + .5) * S, pz = n => n === s ? z : ((n / NX | 0) + .5) * S, s = id(x, z); D[s] = 0; P[s] = s; up(0, s);
+  while (heap.length) { const [d, n] = pop(); if (done[n]) continue; done[n] = 1; if (d > max) break; const cx = n % NX, cz = n / NX | 0; for (const [a, b] of NB) { const i = cx + a, j = cz + b; if (i < 0 || j < 0 || i >= NX || j >= NZ) continue; const m = j * NX + i; if (g[m] || done[m] || (a && b && (g[cz * NX + i] || g[j * NX + cx]))) continue; const wx = (i + .5) * S, wz = (j + .5) * S, q = P[n]; let e = d + Math.hypot(wx - px(n), wz - pz(n)), par = n; if (bend) { const f = D[q] + Math.hypot(wx - px(q), wz - pz(q)); if (f < e && f < D[m] && los(g, px(q), pz(q), wx, wz)) { e = f; par = q; } } if (e < D[m]) { D[m] = e; P[m] = par; up(e, m); } } }
+  return D;
+}
+
+/* ---------- renderer: one small shader, no lamps, no shadows, no textures ---------- */
+const cv = $('cv'); let rd; try { rd = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch { $('info').textContent = 'This browser could not start 3D graphics. In Chrome, turn on hardware acceleration in Settings, System.'; $('mic').hidden = $('key').hidden = true; throw Error('no WebGL'); }
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(76, 1, .04, 60); cam.rotation.order = 'YXZ'; let scale = 1;
+const N = 8, SPEED = 15, pulses = Array.from({ length: N }, () => ({ t: -99, str: 0, D: null })), fA = new Float32Array(NX * NZ * 4).fill(999), fB = new Float32Array(NX * NZ * 4).fill(999), tA = new THREE.DataTexture(fA, NX, NZ, THREE.RGBAFormat, THREE.FloatType), tB = new THREE.DataTexture(fB, NX, NZ, THREE.RGBAFormat, THREE.FloatType); tA.needsUpdate = tB.needsUpdate = true;
+const U = { fa: { value: tA }, fb: { value: tB }, pp: { value: pulses.map(() => V(0, 0, 0)) }, pc: { value: pulses.map(() => V(1, 1, 1)) }, ps: { value: new Float32Array(N * 2) }, eye: { value: V(0, 0, 0) }, soft: { value: 0 }, T: { value: 0 } };
+const mat = (kind, boost = 0) => new THREE.ShaderMaterial({ uniforms: { ...U, kind: { value: kind }, boost: { value: boost } }, vertexShader: 'varying vec3 w,n,lp;void main(){lp=position*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;n=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*p;}', fragmentShader: `
+varying vec3 w,n,lp; uniform sampler2D fa,fb; uniform vec3 pp[${N}],pc[${N}],eye; uniform vec2 ps[${N}]; uniform float kind,boost,soft,T;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float fb2(vec2 p){return ns(p)*.55+ns(p*2.7)*.3+ns(p*7.1)*.15;}
+float line(vec2 u,vec2 s,float k){vec2 f=abs(fract(u/s)-.5)*s;vec2 e=s*.5-f;return smoothstep(0.,k,min(e.x,e.y));}
+float hgt(vec2 u,float fl,float ce){ if(ce>.5)return line(u,vec2(1.),.035)*.7+fb2(u*6.)*.2; if(fl>.5)return line(u,vec2(.5),.014)+fb2(u*3.)*.4-smoothstep(.62,.7,fb2(u*1.3+4.))*.4; float row=floor(u.y/.2);return line(u+vec2(mod(row,2.)*.2,0.),vec2(.4,.2),.012)+fb2(u*4.)*.35-smoothstep(.6,.66,fb2(u*.9+9.))*.7; }
+void main(){
+  vec3 N0=normalize(n),nn=N0; float a=.6,sp=.2; vec3 tint=vec3(1);
+  if(kind<.5){ float ce=step(N0.y,-.5),fl=step(.5,N0.y); vec2 u=abs(N0.y)>.5?w.xz:(abs(N0.x)>.5?w.zy:w.xy); float e=.006,h0=hgt(u,fl,ce),hx=hgt(u+vec2(e,0),fl,ce),hy=hgt(u+vec2(0,e),fl,ce); vec3 tx=abs(N0.y)>.5?vec3(1,0,0):(abs(N0.x)>.5?vec3(0,0,1):vec3(1,0,0)),ty=abs(N0.y)>.5?vec3(0,0,1):vec3(0,1,0); nn=normalize(N0-(tx*(hx-h0)+ty*(hy-h0))*1.7); a=.2+.55*clamp(h0,0.,1.); a*=.55+.6*fb2(u*.8+3.); if(fl<.5&&ce<.5){a*=u.y<1.1?.55:1.;a*=smoothstep(0.,.25,abs(u.y-1.1))*.25+.75;} if(fl>.5){a*=mod(floor(u.x/.5)+floor(u.y/.5),2.)<.5?.55:1.;sp=.9;} }
+  else if(kind<1.5){a=.35+.3*fb2(w.xz*8.+w.y*5.);sp=.4;} else if(kind<2.5){vec2 z=vec2(atan(lp.x,-lp.z)*2.6,lp.y*17.);float m=fb2(z*1.6),ve=1.-abs(2.*ns(z*2.3+m*3.)-1.);ve=pow(ve,7.);a=.1+.62*m*m*1.6-ve*.3;a=max(a,.03);nn=normalize(N0+vec3(fb2(z*5.)-.5,m-.5,fb2(z*5.+9.)-.5)*1.5);sp=1.7;tint=vec3(1.,.84-ve*.25,.78-ve*.3);} else {a=.9;sp=.6;}
+  vec2 g=(w.xz+N0.xz*.27)/${S.toFixed(2)}-.5,b=floor(g),f=g-b; vec4 A=vec4(0),B=vec4(0),wa=vec4(0),wb=vec4(0);
+  for(int j=0;j<2;j++)for(int i=0;i<2;i++){ ivec2 q=ivec2(b)+ivec2(i,j); float k=(i==0?1.-f.x:f.x)*(j==0?1.-f.y:f.y)+.0005; vec4 x=texelFetch(fa,q,0),y=texelFetch(fb,q,0),vx=step(x,vec4(900.))*k,vy=step(y,vec4(900.))*k; A+=x*vx;wa+=vx;B+=y*vy;wb+=vy; }
+  A=mix(vec4(999.),A/max(wa,1e-5),step(1e-4,wa)); B=mix(vec4(999.),B/max(wb,1e-5),step(1e-4,wb));
+  vec3 c=vec3(0),e=normalize(eye-w);
+  for(int i=0;i<${N};i++){ float s=ps[i].y; if(s<=0.)continue; float d=i<4?A[i]:B[i-4]; float reach=s*24.+1.5; if(d>reach)continue; float t=ps[i].x-d/${SPEED.toFixed(1)}; if(t<0.)continue; vec3 l=normalize(pp[i]-w+vec3(0,.001,0)); float k=pow(1.-d/reach,1.6)*smoothstep(0.,mix(.02,.22,soft),t)*(exp(-t*1.7)*.75+exp(-t*13.)*mix(1.5,0.,soft)); float df=.22+.78*max(0.,dot(nn,l)),r=pow(max(0.,dot(nn,normalize(l+e))),28.)*sp; c+=pc[i]*k*(a*df+r*.7)*(.55+s); }
+  float near=length(eye-w); c+=vec3(.5,.55,.65)*a*.05*smoothstep(2.6,0.,near); c=c*tint+tint*boost*a; c*=1.-smoothstep(16.,34.,near)*.8; c=1.-exp(-c*1.5); c+=(h(gl_FragCoord.xy+fract(T)*61.)-.5)*.022; gl_FragColor=vec4(pow(max(c,0.),vec3(.72)),1.);
+}` });
+const mats = { room: mat(0), prop: mat(1), skin: mat(2), item: mat(3, .05) };
+{ // one merged mesh for the whole building
+  const P = [], Nn = [], quad = (a, b, c, d, n) => { for (const v of [a, b, c, a, c, d]) { P.push(...v); Nn.push(...n); } }, is = (r, c) => { const ch = MAP[r]?.[c]; return ch === undefined || ch === '#'; };
+  MAP.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') return; const x = c * C, z = r * C, X = x + C, Z = z + C, H = TALL; quad([x, 0, z], [x, 0, Z], [X, 0, Z], [X, 0, z], [0, 1, 0]); quad([x, H, z], [X, H, z], [X, H, Z], [x, H, Z], [0, -1, 0]); if (is(r - 1, c)) quad([x, 0, z], [X, 0, z], [X, H, z], [x, H, z], [0, 0, 1]); if (is(r + 1, c)) quad([X, 0, Z], [x, 0, Z], [x, H, Z], [X, H, Z], [0, 0, -1]); if (is(r, c - 1)) quad([x, 0, Z], [x, 0, z], [x, H, z], [x, H, Z], [1, 0, 0]); if (is(r, c + 1)) quad([X, 0, z], [X, 0, Z], [X, H, Z], [X, H, z], [-1, 0, 0]); }));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); scene.add(new THREE.Mesh(g, mats.room));
+}
+const box = (w, h, d, x, y, z, m = mats.prop, to = scene) => { const e = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); e.position.set(x, y, z); to.add(e); return e; };
+for (const [k, x, z] of props) if (k === 'pillar') box(1, TALL, 1, x, TALL / 2, z, mats.room); else { box(1.9, .06, .9, x, .76, z); for (const a of [-.85, .85]) box(.08, .74, .8, x + a, .37, z); box(.42, .34, .3, x - .3, .97, z - .1); box(.34, .28, .02, x - .3, .97, z + .06); }
+const door = new THREE.Group(); { const [x, z] = spots.exit; box(.16, TALL, 2, 0, TALL / 2, 0, mats.prop, door); for (const y of [.5, 1.4, 2.3]) box(.26, .09, 2, 0, y, 0, mats.prop, door); door.position.set(x - .85, 0, z); scene.add(door); }
+
+/* ---------- the listener ---------- */
+const beast = new THREE.Group(), J = {}; { const cap = (r, l, to, x, y, z) => { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.CapsuleGeometry(r, l, 4, 9), mats.skin); m.position.y = -l / 2; g.position.set(x, y, z); g.add(m); to.add(g); return g; };
+  J.body = new THREE.Group(); J.body.position.y = 1.32; beast.add(J.body); const pts = [[0, -.1], [.12, -.06], [.1, .1], [.13, .3], [.21, .52], [.2, .66], [.07, .76], [.055, .92]].map(p => new THREE.Vector2(...p)); J.body.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 14), mats.skin)); for (let i = 0; i < 5; i++) for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.TorusGeometry(.15 + i * .012, .013, 5, 12, 2.3), mats.skin); m.position.set(0, .26 + i * .085, -.015); m.rotation.set(1.35, 0, s > 0 ? .4 : 2.74 - 2.3 + 2.74); J.body.add(m); }
+  J.head = new THREE.Group(); J.head.position.set(0, 1, -.05); J.body.add(J.head); const sk = new THREE.Mesh(new THREE.SphereGeometry(.15, 18, 14), mats.skin); sk.scale.set(.82, 1.25, 1); J.head.add(sk); const hole = new THREE.MeshBasicMaterial({ color: 0x020101 }), part = (g, m, x, y, z, a, b, c, to = J.head) => { const e = new THREE.Mesh(g, m); e.position.set(x, y, z); e.scale.set(a, b, c); to.add(e); return e; }, ball = new THREE.SphereGeometry(1, 20, 14);
+  part(ball, mats.skin, 0, -.13, -.04, .088, .13, .105); for (const s of [-1, 1]) { part(ball, hole, s * .05, .055, -.122, .03, .021, .022).rotation.z = s * .35; part(ball, mats.skin, s * .046, .082, -.112, .04, .016, .03).rotation.z = s * .3; part(ball, mats.skin, s * .07, -.015, -.092, .026, .04, .03); part(ball, mats.skin, s * .128, .0, .01, .014, .062, .042).rotation.z = -s * .2; part(ball, hole, s * .137, .0, 0, .008, .03, .02); part(ball, hole, s * .011, .0, -.147, .005, .011, .008); }
+  J.mouth = new THREE.Group(); J.mouth.position.set(0, -.115, -.118); J.head.add(J.mouth); part(ball, hole, 0, 0, 0, .046, .07, .034, J.mouth); const lip = new THREE.Mesh(new THREE.TorusGeometry(1, .13, 8, 26), mats.skin); lip.scale.set(.047, .071, .05); lip.position.z = -.012; J.mouth.add(lip);
+  for (let i = 0; i < 11; i++) for (const s of [-1, 1]) { const a = (i / 10 - .5) * 2.5, L = .018 + (i * 7 % 5) * .005, t = new THREE.Mesh(new THREE.ConeGeometry(.0042, L, 5), mats.item); t.position.set(Math.sin(a) * .041, s * (Math.cos(a) * .064 - L * .35), -.024 - Math.cos(a) * .012); t.rotation.set(0, 0, s > 0 ? Math.PI : 0); J.mouth.add(t); }
+  for (const s of [-1, 1]) { const k = s < 0 ? 'L' : 'R'; J['arm' + k] = cap(.034, .62, J.body, s * .24, .62, 0); J['fore' + k] = cap(.027, .68, J['arm' + k], 0, -.64, 0); for (let i = -1; i < 3; i++) { const f = cap(.009, .22, J['fore' + k], i * .022 - .01, -.7, 0); f.rotation.z = i * .12; } J['leg' + k] = cap(.05, .6, beast, s * .1, 1.3, 0); J['shin' + k] = cap(.036, .62, J['leg' + k], 0, -.64, 0); } scene.add(beast); }
+
+const tapes = spots.tapes.map(([x, z]) => { const g = new THREE.Group(); box(.26, .17, .035, 0, 0, 0, mats.item, g); for (const a of [-.06, .06]) { const m = new THREE.Mesh(new THREE.TorusGeometry(.028, .008, 6, 14), mats.prop); m.position.set(a, .01, .02); g.add(m); } box(.34, .9, .34, 0, -.62, 0, mats.prop, g); g.position.set(x, 1.12, z); scene.add(g); return { g, x, z, got: false, t: R(0, 3) }; });
+const bottleGeo = new THREE.CylinderGeometry(.035, .04, .22, 8); let bottles = [];
+
+/* ---------- sound ---------- */
+let ac, out, wet, nbuf, an, adat, stream, floor = -55, micOn = false; const loops = {};
+function audio() {
+  if (ac) { ac.resume(); return; } ac = new (window.AudioContext || window.webkitAudioContext)(); const sr = ac.sampleRate; out = ac.createGain(); out.gain.value = .8; const c = ac.createDynamicsCompressor(); c.threshold.value = -12; c.ratio.value = 12; out.connect(c).connect(ac.destination);
+  const ir = ac.createBuffer(2, sr * 2.6, sr); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / sr * 3); } wet = ac.createConvolver(); wet.buffer = ir; const g = ac.createGain(); g.gain.value = .5; wet.connect(g).connect(out); nbuf = ac.createBuffer(1, sr * 2, sr); const n = nbuf.getChannelData(0); for (let i = 0; i < n.length; i++) n[i] = Math.random() * 2 - 1;
+  const mk = (name, src, type, f, q) => { const b = ac.createBiquadFilter(), v = ac.createGain(), p = ac.createStereoPanner(); b.type = type; b.frequency.value = f; b.Q.value = q; v.gain.value = 0; src.forEach(s => { s.connect(b); s.start(); }); b.connect(v).connect(p); p.connect(out); const w = ac.createGain(); w.gain.value = .5; p.connect(w).connect(wet); loops[name] = { v, b, p }; }, ns = () => { const s = ac.createBufferSource(); s.buffer = nbuf; s.loop = true; return s; }, os = (t, f) => { const o = ac.createOscillator(); o.type = t; o.frequency.value = f; return o; };
+  mk('room', [ns()], 'lowpass', 130, .6); mk('breath', [ns()], 'bandpass', 600, 4); mk('dread', [os('sawtooth', 43), os('sawtooth', 45.6), os('sawtooth', 64.9)], 'lowpass', 190, 2); loops.room.v.gain.value = .13;
+}
+const setL = (n, v, f, p) => { const l = loops[n]; if (!l) return; const t = ac.currentTime; l.v.gain.setTargetAtTime(v, t, .1); if (f) l.b.frequency.setTargetAtTime(f, t, .08); if (p !== undefined) l.p.pan.setTargetAtTime(clamp(p, -.9, .9), t, .1); };
+const place = (x, z) => { const dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz); return { v: 1 / (1 + d * .16), p: d < .4 ? 0 : clamp((dx * Math.cos(me.yaw) - dz * Math.sin(me.yaw)) / d, -.9, .9) }; };
+function snd(noise, f, to, v, d, { q = 1, type = noise ? 'bandpass' : 'sine', a = .002, at = 0, w = .6, pos } = {}) { if (!ac) return; const t = ac.currentTime + at, g = ac.createGain(), p = ac.createStereoPanner(), k = pos ? place(...pos) : { v: 1, p: 0 }; let s; if (noise) { s = ac.createBufferSource(); s.buffer = nbuf; const b = ac.createBiquadFilter(); b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(to, t + a + d); s.connect(b).connect(g); s.start(t, Math.random()); } else { s = ac.createOscillator(); s.type = type; s.frequency.setValueAtTime(f, t); s.frequency.exponentialRampToValueAtTime(to, t + a + d); s.connect(g); s.start(t); } g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * k.v, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + d); p.pan.value = k.p; g.connect(p); p.connect(out); const e = ac.createGain(); e.gain.value = w; p.connect(e).connect(wet); s.stop(t + a + d + .03); }
+const sfx = {
+  step(pos, v = 1) { snd(1, 420, 150, .3 * v, .08, { pos }); snd(1, 2600, 1400, .05 * v, .06, { pos }); }, drip(pos) { snd(0, 1500, 640, .16, .09, { pos, w: 1.4 }); }, hum(pos) { snd(0, 330, 330, .08, 1.1, { a: .3, pos }); snd(0, 494, 494, .05, 1.1, { a: .3, pos }); }, click(pos) { for (let i = 0; i < 5; i++) snd(1, 1900 + i * 130, 1500, .55, .022, { q: 6, at: i * .052, pos, w: 1 }); },
+  smash(pos) { for (let i = 0; i < 10; i++) snd(0, R(2200, 6500), R(1800, 4000), .13, .13, { type: 'triangle', at: R(0, .2), pos }); snd(1, 5000, 2600, .7, .16, { pos }); }, take() { [440, 659, 880].forEach((f, i) => snd(0, f, f, .12, .7, { at: i * .13 })); }, hear(pos) { snd(1, 420, 900, .8, .9, { q: 5, a: .35, pos, w: 1 }); snd(0, 130, 190, .22, .9, { type: 'sawtooth', a: .3, pos, w: 1 }); }, thud(pos) { snd(0, 75, 34, .8, .2, { pos }); snd(1, 300, 90, .4, .12, { pos }); },
+  gate(pos) { snd(0, 62, 48, .8, .6, { type: 'sawtooth', pos }); snd(1, 700, 260, .6, .5, { q: 3, pos }); }, scream() { for (const f of [620, 655, 910, 1240, 1310]) snd(0, f, f * 1.7, .17, 1.2, { type: 'sawtooth', a: .01, w: 1 }); snd(1, 1800, 3200, 1.1, 1.1, { q: 1.2 }); snd(0, 90, 30, 1, 1, {}); }, heart(v) { snd(0, 58, 36, .6 * v, .13, { w: .05 }); snd(0, 50, 32, .4 * v, .15, { at: .2, w: .05 }); }, throw_() { snd(1, 500, 1500, .12, .16); },
+};
+async function micStart() { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } }); const s = ac.createMediaStreamSource(stream); an = ac.createAnalyser(); an.fftSize = 1024; adat = new Float32Array(1024); s.connect(an); micOn = true; }
+function micStop() { stream?.getTracks().forEach(t => t.stop()); stream = null; micOn = false; }
+let voice = 0, keyV = 0; const held = {};
+function hear(dt) { // loudness only, 0 to 1
+  keyV = held.Space ? Math.min(1, keyV + dt * 1.15) : Math.max(0, keyV - dt * 5); let v = keyV; if (micOn) { an.getFloatTimeDomainData(adat); let s = 0; for (const x of adat) s += x * x; const db = 10 * Math.log10(s / adat.length + 1e-9); floor = db < floor ? lerp(floor, db, .06) : Math.min(-38, floor + dt * .7); v = Math.max(v, clamp((db - floor - 17 + ($('sens').value - 10) * 1.1) / 34, 0, 1)); } voice = v > voice ? lerp(voice, v, .55) : damp(voice, v, 9, dt); if (voice < .03) voice = 0; return voice;
+}
+
+/* ---------- game ---------- */
+const me = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, bob: 0, step: 0 }, it = { x: 0, z: 0, yaw: 0 }; let state = 'menu', T = 0, pi = 0, best = null, talkT = 0, left = 3, gotN = 0, shout = 0, gate = 0, clock = 0, peak = 0, killer = '', endT = 0, sayT = 0, heartT = 0, gateT = 0, close = false, mode = 'key', hinted = false;
+const say = (s, t = 3) => { $('say').textContent = s; $('say').style.opacity = 1; sayT = t; };
+function pulse(x, z, y, str, col, who) { // light the building and let the monster hear it
+  let i = pi; for (let k = 0; k < N; k++) { const j = (pi + k) % N, p = pulses[j]; if (T - p.t > 2.6 || p.str < str * 1.3) { i = j; break; } } pi = (i + 1) % N; const D = field(wall, x, z, who ? 80 : str * 24 + 2), p = pulses[i]; Object.assign(p, { t: T, str, D }); const F = i < 4 ? fA : fB, c = i % 4; for (let k = 0; k < D.length; k++) F[k * 4 + c] = D[k]; (i < 4 ? tA : tB).needsUpdate = true; U.pp.value[i].set(x, y, z); U.pc.value[i].set(...col);
+  // a whisper reaches about 2 metres, talking about 15, a shout the whole building
+  if (!who || state !== 'play') return; const d = D[id(it.x, it.z)], range = str * str * 62 + str * 9; if (d < range) notice(x, z, str * (1 - d / range * .6), who, d);
+}
+const WARM = [1.15, .86, .56], COLD = [.4, .62, .85], RED = [1.25, .22, .14], VIOLET = [.75, .5, 1.1], GREEN = [.5, 1, .62];
+function notice(x, z, k, who, d) { if (it.mode === 'sleep') { if (k < .35) return; } if (it.mode === 'listen' && who !== 'the bottle' && d < 3.2 && k > .1) return kill(who); if (k < (it.want || 0) * .8) return; if (it.mode !== 'hunt' || k > (it.want || 0) + .25) { if (k > .3) sfx.hear([it.x, it.z]); } it.want = k; it.mode = 'hunt'; it.who = who; it.D = field(it.g, x, z, 400, false); it.speed = 1.7 + k * 3; it.t = 0; it.gx = x; it.gz = z; }
+function wander() { for (let i = 0; i < 40; i++) { const x = R(1, NX * S - 1), z = R(1, NZ * S - 1); if (it.g[id(x, z)]) continue; const far = Math.hypot(x - me.x, z - me.z); if (far < 5 || (clock > 60 && far > 16)) continue; it.D = field(it.g, x, z, 400, false); if (it.D[id(it.x, it.z)] > 900) continue; it.mode = 'roam'; it.speed = 1.15; it.want = 0; it.t = 0; return; } it.mode = 'roam'; it.D = null; }
+function kill(who) { if (state !== 'play') return; state = 'dead'; endT = 0; killer = who; $('say').style.opacity = 0; sfx.scream(); pulse(me.x, me.z, 1.5, .5, RED, null); const a = Math.atan2(it.x - me.x, it.z - me.z); me.face = a + Math.PI; }
+function reset() {
+  [me.x, me.z] = spots.start; Object.assign(me, { yaw: -Math.PI / 2 - .5, pitch: 0, vx: 0, vz: 0 }); [it.x, it.z] = spots.monster; it.g = new Uint8Array(solid); for (let j = 1; j < NZ - 1; j++) for (let i = 1; i < NX - 1; i++) if (!solid[j * NX + i] && NB.slice(0, 4).some(([a, b]) => solid[(j + b) * NX + i + a])) it.g[j * NX + i] = 1; Object.assign(it, { mode: 'sleep', t: 0, want: 0, walk: 0, D: null, speed: 0, click: 3, v: 0 });
+  tapes.forEach(t => { t.got = false; t.g.children[0].visible = true; t.g.children[1].visible = t.g.children[2].visible = true; }); bottles.forEach(b => scene.remove(b.m)); bottles = []; left = 3; gotN = 0; shout = gate = gateT = clock = peak = 0; hinted = false; const [, , x, z] = spots.exit; fill(solid, x, z, x + C, z + C); fill(wall, x, z, x + C, z + C); door.position.y = 0; pulses.forEach(p => { p.t = -99; p.str = 0; }); drips.forEach(d => { d.t = R(.5, 4); });
+}
+const drips = spots.drips.map(([x, z]) => ({ x, z, t: 0 }));
+function walk(o, dx, dz, r) { for (const [a, b] of [[dx, 0], [0, dz]]) { const x = o.x + a, z = o.z + b; let ok = true; for (const i of [-r, r]) for (const j of [-r, r]) if (solid[id(x + i, z + j)]) ok = false; if (ok) { o.x = x; o.z = z; } } }
+function update(dt) {
+  T += dt; U.T.value = T; const v = hear(dt); peak = Math.max(peak, v); if (state === 'dead') { endT += dt; if (endT > 1.7) finish(false); }
+  if (state === 'play') {
+    clock += dt; if (v > .08 && (talkT -= dt) <= 0) { talkT = $('soft').checked ? .7 : .42; pulse(me.x, me.z, 1.5, .12 + v * .88, WARM, v > .55 ? 'your shout' : 'your voice'); } if (v <= .08) talkT = Math.min(talkT, .05);
+    let f = (held.KeyW || held.ArrowUp ? 1 : 0) - (held.KeyS || held.ArrowDown ? 1 : 0), r = (held.KeyD || held.ArrowRight ? 1 : 0) - (held.KeyA || held.ArrowLeft ? 1 : 0); const l = Math.hypot(f, r) || 1, creep = held.ShiftLeft || held.ShiftRight, sp = (creep ? 1.15 : 2.7) / l, s = Math.sin(me.yaw), c = Math.cos(me.yaw); me.vx = damp(me.vx, (-s * f + c * r) * sp, 10, dt); me.vz = damp(me.vz, (-c * f - s * r) * sp, 10, dt); const ox = me.x, oz = me.z; walk(me, me.vx * dt, me.vz * dt, .27); const mv = Math.hypot(me.x - ox, me.z - oz); me.bob += mv * 4.1; if ((me.step += mv) > 1.45) { me.step = 0; if (!creep) { sfx.step(null, .8); pulse(me.x, me.z, .1, .2, [.62, .62, .68], 'your footsteps'); } else sfx.step(null, .12); }
+    for (const t of tapes) if (!t.got) { if ((t.t -= dt) <= 0) { t.t = 4.2; if (Math.hypot(t.x - me.x, t.z - me.z) < 22) { sfx.hum([t.x, t.z]); pulse(t.x, t.z, 1.3, .2, VIOLET, null); } } if (Math.hypot(t.x - me.x, t.z - me.z) < 1.25) { t.got = true; for (let i = 0; i < 3; i++) t.g.children[i].visible = false; gotN++; sfx.take(); pulse(t.x, t.z, 1.2, .3, VIOLET, 'the tape'); say(gotN < 3 ? `Tape ${gotN} of 3` : 'All three. The exit door is listening for you. Find it and shout.', gotN < 3 ? 2.5 : 6); if (it.mode === 'sleep') wander(); } }
+    exit(dt, v); listener(dt);
+    if (!hinted && clock > 1.5) { hinted = true; say(mode === 'mic' ? 'Say something.' : 'Hold Space to make a sound.', 5); } const d = Math.hypot(it.x - me.x, it.z - me.z), fear = clamp(1 - d / 11, 0, 1) * (it.mode === 'sleep' ? .3 : 1); if ((heartT -= dt) < 0 && fear > .1) { sfx.heart(fear); heartT = lerp(1.2, .45, fear); } const k = place(it.x, it.z), br = .5 + .5 * Math.sin(T * (it.mode === 'hunt' ? 5 : 2.2)); setL('breath', fear * .55 * br, 460 + 420 * br, k.p); setL('dread', fear * .12 + (it.mode === 'hunt' ? .05 : 0));
+  }
+  for (const d of drips) if ((d.t -= dt) <= 0) { d.t = R(3.4, 6); if (Math.hypot(d.x - me.x, d.z - me.z) < 18) { sfx.drip([d.x, d.z]); pulse(d.x, d.z, .05, .2, COLD, null); } }
+  bottles = bottles.filter(b => { b.vy -= 11 * dt; const x = b.m.position.x + b.vx * dt, y = b.m.position.y + b.vy * dt, z = b.m.position.z + b.vz * dt; b.m.rotation.x += dt * 13; if (y < .08 || y > TALL || wall[id(x, z)]) { const p = b.m.position; sfx.smash([p.x, p.z]); pulse(p.x, p.z, Math.max(.2, p.y), .72, [.85, 1, .95], 'the bottle'); scene.remove(b.m); return false; } b.m.position.set(x, y, z); return true; });
+  pulses.forEach((p, i) => { const a = T - p.t; if (a > 5) p.str = 0; U.ps.value[i * 2] = a; U.ps.value[i * 2 + 1] = p.str; }); if (sayT > 0 && (sayT -= dt) <= 0) $('say').style.opacity = 0; $('meter').firstElementChild.style.transform = `scaleX(${v.toFixed(3)})`; $('meter').firstElementChild.style.background = v > .55 ? 'var(--red)' : 'var(--hot)'; const st = `Tapes ${gotN} of 3, bottles ${left}`; if ($('stat').textContent !== st) $('stat').textContent = st;
+}
+function exit(dt, v) {
+  const [x, z, x0, z0] = spots.exit, d = Math.hypot(x - 1 - me.x, z - me.z); if (!gate) { if (d < 6 && gotN < 3 && !exit.said) { exit.said = true; say('The door is listening, but it wants three tapes first.', 4); } if (gotN === 3 && d < 7) { if (v > .5) shout += dt; if (!exit.near) { exit.near = true; say('Shout at the door. Keep shouting.', 5); } if (shout > 1.1) { gate = .001; say('It is opening. Throw a bottle, or hide and stay silent.', 4); } } return; }
+  gate += dt; if ((gateT -= dt) <= 0 && gate < 3.6) { gateT = .8; sfx.gate([x, z]); pulse(x - 1.2, z, 1.4, .5, GREEN, 'the door'); } door.position.y = clamp((gate - .3) / 3.2, 0, 1) * 2.7; if (gate > 2.8 && solid[id(x, z)]) { fill(solid, x0, z0 + .5, x0 + C, z0 + 1.5, 0); fill(wall, x0, z0 + .5, x0 + C, z0 + 1.5, 0); say('Go!', 2); } if (me.x > x0 + .55) finish(true);
+}
+function listener(dt) {
+  const d = Math.hypot(it.x - me.x, it.z - me.z); it.t += dt; it.want = Math.max(0, (it.want || 0) - dt * .07); if (it.mode === 'sleep' && clock > 45) wander(); let v = 0; if ((it.mode === 'hunt' || it.mode === 'roam') && it.D) {
+    const c = id(it.x, it.z), cx = c % NX, cz = c / NX | 0; let b = it.D[c], q = null; for (const [i, j] of NB) { const m = (cz + j) * NX + cx + i; if (it.D[m] < b - .01 && !solid[(cz + j) * NX + cx] && !solid[cz * NX + cx + i]) { b = it.D[m]; q = [(cx + i + .5) * S, (cz + j + .5) * S]; } }
+    if (!q || it.D[c] < .4) { if (it.mode === 'hunt') { it.mode = 'listen'; it.t = 0; } else wander(); } else { const dx = q[0] - it.x, dz = q[1] - it.z, l = Math.hypot(dx, dz) || 1; v = it.speed; it.x += dx / l * v * dt; it.z += dz / l * v * dt; const y = Math.atan2(-dx, -dz); it.yaw += Math.atan2(Math.sin(y - it.yaw), Math.cos(y - it.yaw)) * Math.min(1, dt * 7); }
+  } else if (it.mode === 'listen') { if (it.t > (d < 4 ? 5.5 : 3)) wander(); if (d < 4 && !close) { close = true; say('Do not make a sound.', 3); } } if (d > 6) close = false;
+  it.v = damp(it.v, v, 8, dt); const o = Math.floor(it.walk / Math.PI); it.walk += it.v * dt * 2.3; if (Math.floor(it.walk / Math.PI) !== o) sfx.thud([it.x, it.z]); if (it.mode !== 'sleep' && (it.click -= dt) <= 0) { it.click = it.mode === 'hunt' ? 1.5 : R(2.6, 4); if (it.mode !== 'listen') { sfx.click([it.x, it.z]); pulse(it.x, it.z, 1.9, .2, RED, null); } } if (d < .85 && los(wall, it.x, it.z, me.x, me.z)) kill('walking into it');
+}
+function pose(dt) {
+  const w = it.walk, k = clamp(it.v / 2.5, 0, 1), l = it.mode === 'listen' && state === 'play' ? 1 : 0, S1 = Math.sin(w), dead = state === 'dead'; beast.position.set(it.x, 0, it.z); beast.rotation.y = it.yaw; for (const [n, s] of [['L', 1], ['R', -1]]) { J['leg' + n].rotation.x = S1 * s * .55 * k + .06; J['shin' + n].rotation.x = -Math.max(0, Math.cos(w) * s) * .8 * k - .1; J['arm' + n].rotation.x = dead ? 1.5 : -S1 * s * .4 * k + .12 + l * .3; J['arm' + n].rotation.z = -s * (.12 + l * .1); J['fore' + n].rotation.x = dead ? .3 : .28 + l * .5; } J.body.rotation.x = -.2 - k * .22 - l * .12; J.head.rotation.set(.15 + k * .2, l * Math.sin(it.t * 1.3) * .8, l * Math.sin(it.t * 2.1) * .35 + (dead ? R(-.25, .25) : 0)); J.mouth.scale.set(dead ? 1.12 : .8, dead ? 1.45 + .2 * Math.sin(T * 40) : .55 + .12 * Math.sin(T * 3), 1.1);
+  if (dead) { const a = me.face; it.yaw = a; it.x = me.x - Math.sin(a + Math.PI) * -.56; it.z = me.z - Math.cos(a + Math.PI) * -.56; beast.position.set(it.x, -.74, it.z); beast.rotation.y = a + Math.PI; mats.skin.uniforms.boost.value = clamp(endT * 3, 0, 1) * .1 * (1 - clamp(endT - 1.2, 0, .5) * 2); me.yaw = a; me.pitch = damp(me.pitch, .02, 9, dt); } else mats.skin.uniforms.boost.value = 0;
+}
+function draw(dt = 0) { pose(dt); const sh = state === 'dead' ? .03 : 0; cam.position.set(me.x, 1.55 + Math.sin(me.bob) * .022, me.z); cam.rotation.set(me.pitch + R(-sh, sh), me.yaw + R(-sh, sh), 0); U.eye.value.copy(cam.position); rd.render(scene, cam); }
+
+/* ---------- loop, menu, input: nothing runs while paused or in the background ---------- */
+let raf = 0, last = 0, slow = 16.7, n = 0, free = false;
+function size() { rd.setPixelRatio(Math.min(devicePixelRatio || 1, 1) * scale); rd.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); if (!raf) draw(); }
+function frame(now) { raf = 0; if (state === 'play' || state === 'dead') raf = requestAnimationFrame(frame); else return; const gap = now - last; if (gap < 14.6) return; last = now; const dt = Math.min(.05, gap / 1000); update(dt); if (state !== 'play' && state !== 'dead') return; draw(dt); if (++n > 40) { slow = lerp(slow, gap, .04); if (slow > 25 && scale > .5) { scale -= .15; slow = 16.7; n = 0; size(); } } }
+function menu(t, info, a, b) { $('menu').hidden = false; $('hud').hidden = true; $('ttl').textContent = t; $('ttl').className = t === 'LOUD' ? '' : 's'; $('info').textContent = info; $('mic').textContent = a; $('key').textContent = b; $('help').hidden = t !== 'LOUD'; $('say').style.opacity = 0; }
+const quiet = () => { for (const k of ['breath', 'dread']) setL(k, 0); for (const k in held) held[k] = false; voice = keyV = 0; }, unlock = () => document.pointerLockElement && document.exitPointerLock();
+function pause() { if (state !== 'play') return; state = 'pause'; quiet(); setTimeout(() => state === 'pause' && ac?.suspend(), 250); if (micOn) stream.getTracks().forEach(t => { t.enabled = false; }); unlock(); menu('Paused', 'Nothing is listening right now.', 'Continue', 'Start again'); }
+const clockS = () => `${Math.floor(clock / 60)}:${String(Math.floor(clock % 60)).padStart(2, '0')}`; let card = '';
+function finish(won) { state = 'end'; quiet(); micStop(); unlock(); const loud = Math.round(peak * 100); card = won ? `LOUD: I got out in ${clockS()}. My loudest moment was ${loud}%.` : `LOUD: I lasted ${clockS()} and found ${gotN} of 3 tapes. It heard ${killer}.`; menu(won ? 'You got out' : 'It heard you', won ? `Time ${clockS()}. Your loudest moment was ${loud}%.` : `${killer === 'walking into it' ? 'You walked right into it.' : `What gave you away: ${killer}.`} You lasted ${clockS()} and found ${gotN} of 3 tapes.`, 'Play again', 'Copy result'); draw(); }
+async function play(fresh) { audio(); if (fresh) { reset(); exit.said = exit.near = close = false; } if (mode === 'mic') { if (!micOn) { try { await micStart(); } catch { mode = 'key'; menu('LOUD', 'The microphone is not available here, or permission was refused. You can still play: hold Space to make noise.', 'Try the microphone again', 'Play with keyboard'); return; } } stream.getTracks().forEach(t => { t.enabled = true; }); } U.soft.value = $('soft').checked ? 1 : 0; $('menu').hidden = true; $('hud').hidden = false; state = 'play'; last = performance.now(); n = 0; document.activeElement?.blur(); if (!raf) raf = requestAnimationFrame(frame); try { await cv.requestPointerLock(); free = false; } catch { free = true; } }
+$('mic').onclick = () => { if (state === 'pause') return play(false); if (state === 'menu') mode = 'mic'; play(true); };
+$('key').onclick = async () => { if (state === 'end') { try { await navigator.clipboard.writeText(card); $('key').textContent = 'Copied'; } catch { $('info').textContent = card; } return; } if (state === 'menu') mode = 'key'; play(true); };
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !free) pause(); }); addEventListener('blur', pause); document.addEventListener('visibilitychange', () => document.hidden && pause());
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); state = 'lost'; quiet(); micStop(); unlock(); menu('Graphics stopped', 'The browser stopped the 3D view, usually because memory is low. Close some tabs, then reload the page.', 'Reload', ''); $('key').hidden = true; $('mic').onclick = () => location.reload(); });
+addEventListener('mousemove', e => { if (state !== 'play' || (!document.pointerLockElement && !free)) return; me.yaw -= clamp(e.movementX, -200, 200) * .0021; me.pitch = clamp(me.pitch - clamp(e.movementY, -200, 200) * .0021, -1.4, 1.4); });
+addEventListener('mousedown', e => { if (state !== 'play' || e.button || left < 1 || clock < .3) return; left--; sfx.throw_(); const c = Math.cos(me.pitch + .15), m = new THREE.Mesh(bottleGeo, mats.item); m.position.set(me.x, 1.45, me.z); scene.add(m); bottles.push({ m, vx: -Math.sin(me.yaw) * c * 11, vy: Math.sin(me.pitch + .15) * 11, vz: -Math.cos(me.yaw) * c * 11 }); });
+addEventListener('keydown', e => { if (state !== 'play' || e.metaKey || e.ctrlKey) return; if (e.code === 'Escape') return pause(); if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) { e.preventDefault(); held[e.code] = true; } }); addEventListener('keyup', e => { held[e.code] = false; }); addEventListener('resize', size);
+$('soft').checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
+reset(); T = 10; me.x = 7; me.z = 13; me.yaw = -1.57; it.x = 14.2; it.z = 13; it.yaw = 1.57; pulse(9, 13.6, 1.5, .8, WARM, null); pulse(16, 13, 1.9, .3, RED, null); T += .75; pulses.forEach((p, i) => { U.ps.value[i * 2] = T - p.t; U.ps.value[i * 2 + 1] = p.str; }); size();
+window.loud = { me, it, held, tapes, spots, update, draw, field, solid, wall, id, NX, NZ, S, los, get s() { return { state, clock, gotN, gate, shout, voice, scale, slow, killer, left, mode: it.mode, calls: rd.info.render.calls, tris: rd.info.render.triangles }; } };
+</script>
+</body>
+</html>
